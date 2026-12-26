@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {startRaceEngine,stopRaceEngine} from './engine.js';
+import {previewPoints} from './track-geometry.js';
 
 const TRACKS=[
  {name:'Daytona International Speedway',short:'DAYTONA',city:'Daytona Beach, Florida',type:'superspeedway',laps:4,shape:'tri',length:2.5,bank:31},
@@ -143,6 +144,23 @@ function finishRace(){
  const pos=sorted.findIndex(d=>d.isPlayer)+1;$('#finishStats').innerHTML=`<div><small>FINISH</small><b>${pos}</b></div><div><small>POINTS</small><b>${run.exhibition?'—':sorted.find(d=>d.isPlayer).points}</b></div><div><small>RIVAL</small><b>${sorted.findIndex(d=>d.name==='Ty Reddick')+1}</b></div>`;$('#finishResults').innerHTML=sorted.slice(0,10).map((d,i)=>`<div><span>${i+1}</span><strong>${escapeHTML(d.name)}</strong><b>${d.isPlayer?'YOU':d.team}</b></div>`).join('');save();$('#finishOverlay').classList.remove('hidden');
 }
 
+function exhibitionSvg(track){
+ const pts=previewPoints(track); if(!pts.length)return '';
+ const xs=pts.map(p=>p[0]), zs=pts.map(p=>p[1]);
+ const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs);
+ const scale=Math.min(260/Math.max(1,maxX-minX),150/Math.max(1,maxZ-minZ));
+ const cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;
+ const d=pts.map((p,i)=>`${i?'L':'M'} ${(p[0]-cx)*scale+140} ${(p[1]-cz)*scale+82}`).join(' ')+' Z';
+ return `<svg viewBox="0 0 280 164" role="img" aria-label="${track.name} layout"><path d="${d}"/><circle cx="${(pts[0][0]-cx)*scale+140}" cy="${(pts[0][1]-cz)*scale+82}" r="4"/></svg>`;
+}
+function openExhibition(){
+ if(!career)return;
+ const choices=['DAYTONA','BRISTOL','WATKINS GLEN'].map(short=>TRACKS.find(t=>t.short===short)).filter(Boolean);
+ $('#exhibitionTracks').innerHTML=choices.map(t=>`<article class="exhibition-card"><div class="exhibition-preview">${exhibitionSvg(t)}</div><div class="exhibition-meta"><small>${t.type.toUpperCase()} · ${t.length} MI</small><h3>${t.name}</h3><p>${t.city}</p><button class="primary" data-exhibition-track="${t.short}">START RACE <span>→</span></button></div></article>`).join('');
+ showScreen('exhibition');
+ $$('[data-exhibition-track]').forEach(b=>b.addEventListener('click',()=>{career.selectedTrack=TRACKS.find(t=>t.short===b.dataset.exhibitionTrack)||choices[0];startRace(true)}));
+}
+
 function installControls(){
  if(controlsInstalled)return;controlsInstalled=true;
  window.addEventListener('keydown',e=>{if(['ArrowLeft','a','A'].includes(e.key))input.left=true;if(['ArrowRight','d','D'].includes(e.key))input.right=true;if(['ArrowUp','w','W'].includes(e.key))input.throttle=true;if(['ArrowDown','s','S',' '].includes(e.key))input.brake=true;if(e.key==='Escape'&&currentRun&&!currentRun.finished){currentRun.paused=!currentRun.paused;$('#pauseOverlay').classList.toggle('hidden',!currentRun.paused)}});
@@ -154,7 +172,7 @@ $('#newCareer')?.addEventListener('click',()=>showScreen('setup'));$$('.back-lin
 $$('[data-panel]').forEach(b=>b.addEventListener('click',()=>goPanel(b.dataset.panel)));
 $('#createCareer')?.addEventListener('click',()=>{career=freshCareer({name:$('#driverName').value.trim()||'Rookie Driver',number:+$('#carNumber').value,make:document.querySelector('.manufacturer.active')?.dataset.make||'Chevra',color:document.querySelector('.swatch.active')?.dataset.color||'#f04435'});save();showScreen('hub');setHub();});
 $('#continueCareer')?.addEventListener('click',()=>{if(load()){showScreen('hub');setHub()}else showScreen('setup')});
-$('#raceBtn')?.addEventListener('click',()=>startRace(false));$('#qualifyBtn')?.addEventListener('click',qualifying);$('#exhibitionBtn')?.addEventListener('click',()=>{career.selectedTrack=TRACKS[Math.floor(Math.random()*TRACKS.length)];startRace(true)});
+$('#raceBtn')?.addEventListener('click',()=>startRace(false));$('#qualifyBtn')?.addEventListener('click',qualifying);$('#exhibitionBtn')?.addEventListener('click',openExhibition);
 $('#pauseBtn')?.addEventListener('click',()=>{if(currentRun){currentRun.paused=true;$('#pauseOverlay').classList.remove('hidden')}});$('#resumeBtn')?.addEventListener('click',()=>{if(currentRun){currentRun.paused=false;$('#pauseOverlay').classList.add('hidden')}});$('#pitBtn')?.addEventListener('click',()=>{if(currentRun){pitService(currentRun);currentRun.paused=false;$('#pauseOverlay').classList.add('hidden')}});$('#quitRaceBtn')?.addEventListener('click',()=>{stopRaceEngine();currentRun=null;showScreen('hub');setHub();});$('#finishContinue')?.addEventListener('click',()=>{showScreen('hub');setHub();});
 $('#resetCareer')?.addEventListener('click',()=>{if(confirm('Start a completely new career?')){localStorage.removeItem('apexCupCareer');career=null;showScreen('setup');numberOptions();}});
 $$('.manufacturer').forEach(b=>b.addEventListener('click',()=>{$$('.manufacturer').forEach(x=>x.classList.remove('active'));b.classList.add('active')}));$$('.swatch').forEach(b=>b.addEventListener('click',()=>{$$('.swatch').forEach(x=>x.classList.remove('active'));b.classList.add('active');$('#previewCar').style.setProperty('--paint',b.dataset.color)}));
