@@ -68,10 +68,23 @@ function qualifying(){
  if(!career)return;
  const track=scheduleTrack(career.raceIndex);
  const field=upcomingField();
- const sorted=[...field].sort((a,b)=>((b.skill+b[track.type]+Math.random()*18)-(a.skill+a[track.type]+Math.random()*18)));
- career.qualified=sorted.map(d=>d.id);
+ const baseMiles=track.type==='superspeedway'?180:track.type==='intermediate'?175:track.type==='short'?110:135;
+ const qualified=field.map((d,index)=>{
+   const pace=d[track.type]||d.skill||75;
+   const skill=d.qualifying||d.skill||75;
+   const laneVariance=((index*37+d.number*11)%17-8)*.0012;
+   const consistency=(d.consistency||75)/100;
+   const lapSeconds=3600/baseMiles*(track.length||1)+(103-skill)*.018+(100-pace)*.012+laneVariance+((1-consistency)*(.7+((index*13)%7)/10));
+   return {...d,qualifyingTime:lapSeconds,qualifyingSpeed:3600/(lapSeconds/(track.length||1))};
+ }).sort((a,b)=>a.qualifyingTime-b.qualifyingTime||a.qualifyingSpeed-b.qualifyingSpeed);
+ career.qualified=qualified.map(d=>d.id);
+ career.qualifyingHistory=career.qualifyingHistory||[];
+ career.qualifyingHistory.push({round:career.raceIndex+1,track:track.name,results:qualified.map(d=>({id:d.id,name:d.name,number:d.number,time:d.qualifyingTime,speed:d.qualifyingSpeed}))});
  save();
- alert(`${track.name}\nPole: ${sorted[0].name}\nOutside pole: ${sorted[1]?.name||'TBD'}\nYour grid position: ${sorted.findIndex(d=>d.isPlayer)+1}`);
+ const pole=qualified[0], player=qualified.find(d=>d.isPlayer);
+ const rank=qualified.findIndex(d=>d.isPlayer)+1;
+ const rows=qualified.map((d,i)=>`<tr class="${d.isPlayer?'player-row':''}"><td>${i+1}</td><td>${d.isPlayer?'YOU':escapeHTML(d.name)}</td><td>${d.number}</td><td>${d.qualifyingTime.toFixed(3)} s</td><td>${d.qualifyingSpeed.toFixed(1)} mph</td></tr>`).join('');
+ alert(`${track.name} — OFFICIAL QUALIFYING\nPole: ${pole.name}\nYour position: ${rank} of ${qualified.length}\n\n${qualified.map((d,i)=>`${i+1}. #${d.number} ${d.name} — ${d.qualifyingTime.toFixed(3)} s`).join('\n')}`);
 }
 
 function pitService(run){
@@ -125,14 +138,24 @@ function startRace(exhibition=false){
  const track=exhibition?(career.selectedTrack||TRACKS[0]):scheduleTrack(career.raceIndex);
  const entrants=buildEntrants(track);
  const player=entrants.find(d=>d.isPlayer);player.progress=0;player.offset=0;
- currentRun={track,laps:track.laps,entrants,player,controls:input,elapsed:0,paused:false,finished:false,offset:0,message:'GREEN FLAG — GO GO GO!',incidents:[],exhibition,onFinish(){finishRace();}};
- showScreen('race');$('#hudTrack').textContent=track.short;$('#hudRound').textContent=`RACE ${String(career.raceIndex+(exhibition?0:1)).padStart(2,'0')} / 36`;$('#lapTotal').textContent=`/ ${track.laps}`;$('#pauseOverlay').classList.add('hidden');$('#finishOverlay').classList.add('hidden');
+ const qualifyingOrder=(exhibition?career.qualifyingHistory?.at(-1)?.results?.map(r=>r.id):career.qualified)||[];
+ currentRun={track,laps:track.laps,entrants,player,controls:input,elapsed:0,paused:false,finished:false,offset:0,message:'GREEN FLAG — GO GO GO!',incidents:[],exhibition,qualifyingOrder,onFinish(){finishRace();}};
+ showScreen('race');$('#hudTrack').textContent=track.short;$('#hudRound').textContent=`RACE ${String(career.raceIndex+(exhibition?0:1)).padStart(2,'0')} / 36`;$('#hudCarId').textContent=`#${player.number} · ${String(player.make||'UNKNOWN').toUpperCase()}`;$('#lapTotal').textContent=`/ ${track.laps}`;$('#pauseOverlay').classList.add('hidden');$('#finishOverlay').classList.add('hidden');
  installControls();startRaceEngine(currentRun,updateRaceHud);
+}
+
+function lapLengthForHud(track){
+ return (track.length||1)*1609.344;
 }
 
 function updateRaceHud(run){
  if(!run)return;const p=run.player;const lap=Math.min(run.laps,Math.floor(p.progress)+1);$('#lapCount').textContent=lap;$('#lapFill').style.width=`${Math.min(100,(p.progress/run.laps)*100)}%`;$('#speedValue').textContent=String(Math.round(p.speed)).padStart(3,'0');$('#tireValue').textContent=`${Math.round(p.tire)}%`;$('#fuelValue').textContent=`${Math.round(p.fuel)}%`;$('#tireBar').style.width=`${p.tire}%`;$('#fuelBar').style.width=`${p.fuel}%`;$('#raceMessage').textContent=run.message||'';
- const position=1+run.entrants.filter(d=>d!==p&&d.finished===false&&d.progress>p.progress).length+run.entrants.filter(d=>d!==p&&d.finished&&d.finishTime&&d.finishTime<p.finishTime).length;$('#playerPosition').textContent=position;const drafting=run.entrants.some(d=>d!==p&&!d.finished&&Math.abs(d.progress-p.progress)<.018&&Math.abs((d.lane||0)-run.offset)<6);$('#draftIndicator').classList.toggle('active',drafting);$('#draftIndicator span').textContent=drafting?'ON':'OFF';
+ const standings=[...run.entrants].sort((a,b)=>{if(a.finished!==b.finished)return a.finished?-1:1;if(a.finished&&b.finished)return (a.finishTime||9999)-(b.finishTime||9999);return (b.progress-a.progress)||(b.speedMps-a.speedMps)||(b.skill-a.skill)});
+ const position=standings.findIndex(d=>d.isPlayer)+1;$('#playerPosition').textContent=position;
+ const leader=standings[0],lapMeters=lapLengthForHud(run.track),gap=d=>d===leader?'LEADER':`${Math.max(0,(leader.progress-d.progress)*lapMeters/1609.344).toFixed(1)} MI`;
+ const rows=$('#leaderRows');if(rows)rows.innerHTML=standings.slice(0,5).map((d,i)=>`<div class="live-row ${d.isPlayer?'is-player':''}"><span>${i+1}</span><b>#${d.number}</b><strong>${d.isPlayer?'YOU':escapeHTML(d.name.split(' ').at(-1))}</strong><em>${gap(d)}</em></div>`).join('');
+ const playerRow=$('#livePlayerRow');if(playerRow){playerRow.innerHTML=position<=5?'':`<span>${position}</span><b>#${p.number}</b><strong>YOU</strong><em>${gap(p)}</em>`;playerRow.classList.toggle('visible',position>5)}
+ const drafting=run.entrants.some(d=>d!==p&&!d.finished&&Math.abs(d.progress-p.progress)<.018&&Math.abs((d.lane||0)-run.offset)<6);$('#draftIndicator').classList.toggle('active',drafting);$('#draftIndicator span').textContent=drafting?'ON':'OFF';
 }
 
 function finishRace(){

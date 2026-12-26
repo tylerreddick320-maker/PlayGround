@@ -81,18 +81,30 @@ export function geometryForTrack(track) {
   curve.updateArcLengths();
   const bankAt = (progress) => {
     const t = ((progress % 1) + 1) % 1;
-    const corner = spec.corners.find(c => c.start <= c.end ? t >= c.start && t <= c.end : t >= c.start || t <= c.end);
-    return corner || null;
+    return spec.corners.find(c => c.start <= c.end ? t >= c.start && t <= c.end : t >= c.start || t <= c.end) || null;
+  };
+  const bankBlendAt = (progress) => {
+    const t = ((progress % 1) + 1) % 1, transition = .035;
+    let active = null, blend = 0;
+    for (const corner of spec.corners) {
+      const span = (corner.end - corner.start + 1) % 1;
+      const along = (t - corner.start + 1) % 1;
+      if (along > span) continue;
+      const edge = Math.min(1, along / transition, (span - along) / transition);
+      const weight = edge * edge * (3 - 2 * edge);
+      if (weight > blend) { active = corner; blend = weight; }
+    }
+    return { corner: active, blend };
   };
   const pointAt = (progress, offset = 0) => {
     const t = ((progress % 1) + 1) % 1;
     const p = curve.getPointAt(t);
     const tangent = curve.getTangentAt(t).setY(0).normalize();
     const leftX = -tangent.z, leftZ = tangent.x;
-    const corner = bankAt(t);
-    if (corner) {
+    const { corner, blend } = bankBlendAt(t);
+    if (corner && blend > 0) {
       const bank = THREE.MathUtils.degToRad(corner.bank) * (corner.direction === 'left' ? 1 : -1);
-      p.y += offset * Math.sin(bank);
+      p.y += offset * Math.sin(bank) * blend;
     }
     p.x += leftX * offset;
     p.z += leftZ * offset;
