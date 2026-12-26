@@ -10,10 +10,65 @@ for(let i=0;i<80;i++){let t=i/80,p=pointAt(t,-1.6),dash=new THREE.Mesh(new THREE
 worldCars=[];for(let d of runRef.entrants){let car=carMesh(d.color,d.isPlayer);car.userData.driver=d;scene.add(car);worldCars.push(car);if(d.isPlayer)playerMesh=car;}window.addEventListener('resize',resize);placeCars();}
 function resize(){if(renderer){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}}
 function placeCars(){let p=runRef.player;for(let i=0;i<worldCars.length;i++){let car=worldCars[i],d=car.userData.driver,progress=d.progress||0,offset=d.isPlayer?runRef.offset:((i%3)-1)*3.35,pos=pointAt(progress,offset);car.position.set(pos.x,0,pos.z);let tangent=trackPoint(progress+.002).sub(trackPoint(progress-.002)).normalize();car.rotation.y=Math.atan2(tangent.x,tangent.z);if(d.isPlayer){let back=pointAt(progress-.014,offset),aim=pointAt(progress+.024,offset);camera.position.set(back.x,8.3,back.z);camera.lookAt(aim.x,1.1,aim.z);}}}
-function raceTick(now){if(!runRef)return;let dt=Math.min(.1,(now-last)/1000||.016);last=now;if(!runRef.paused&&!runRef.finished){let p=runRef.player,s=runRef.controls,speed=p.speed;let grip=Math.max(.48,p.tire/100),max=runRef.track.type==='superspeedway'?91:runRef.track.type==='road'?73:runRef.track.type==='short'?66:82;let drafting=runRef.entrants.some(d=>!d.isPlayer&&Math.abs(d.progress-p.progress)<.018&&Math.abs((d.lane||0)-runRef.offset)<6);let accel=s.throttle?32:0;if(s.brake)accel-=57;accel-=5+speed*.045;speed=THREE.MathUtils.clamp(speed+accel*dt,0,max*grip+(drafting?5:0));if(drafting&&speed<max+4)speed+=4*dt;p.speed=speed;let steer=(s.right?1:0)-(s.left?1:0);runRef.offset+=steer*dt*(7.2-speed*.027);runRef.offset=THREE.MathUtils.clamp(runRef.offset,-10.5,10.5);let offTrack=Math.abs(runRef.offset)>6.3;if(offTrack){p.speed*=Math.max(.90,1-dt*.55);p.damage=Math.min(100,p.damage+dt*.35);if(Math.random()<dt*.13)runRef.message='OFF LINE — FIND THE GRIP';}let gripFactor=Math.max(.55,grip);let lapRate=(speed/80)*.043*gripFactor*(runRef.track.type==='road'?.78:1);if(runRef.track.type==='short')lapRate*=.88;p.progress+=lapRate*dt;p.lane=runRef.offset;p.tire=Math.max(0,p.tire-dt*(.04+(speed/100)*.06)*(offTrack?2:1));p.fuel=Math.max(0,p.fuel-dt*(.014+(speed/120)*.012));if(p.fuel<=0){p.speed=Math.min(p.speed,24);runRef.message='OUT OF FUEL — PIT FOR SERVICE';}if(p.tire<20&&Math.random()<dt*.2){p.speed*=.98;runRef.message='TIRES FALLING OFF — PIT WINDOW OPEN';}
-for(let d of runRef.entrants){if(d.isPlayer||d.finished)continue;let skill=d.skill||78,trackSkill=d[runRef.track.type]||skill,base=.028+(trackSkill-80)*.00036+(d.consistency-75)*.00008;let variation=Math.sin(now*.0002+(d.number||0)*3.1)*.0012;let draftBoost=runRef.track.type==='superspeedway'?.0014:0;d.progress+=(base+variation+draftBoost)*dt;if(d.progress>=runRef.laps){d.finished=true;d.finishTime=runRef.elapsed+dt;}}
-runRef.elapsed+=dt;let nearby=runRef.entrants.filter(d=>!d.isPlayer&&Math.abs(d.progress-p.progress)<.007);if(nearby.length&&Math.random()<dt*.045){p.speed=Math.max(0,p.speed-5);runRef.message='SIDE-BY-SIDE — HOLD YOUR LINE';p.damage=Math.min(100,p.damage+1);}if(Math.random()<dt*.0009){let rivals=runRef.entrants.filter(d=>!d.isPlayer&&!d.finished&&Math.random()<.025);if(rivals.length){let d=rivals[Math.floor(Math.random()*rivals.length)];d.progress=Math.max(0,d.progress-.012);runRef.message=`${d.name} had a moment in traffic`;runRef.incidents.push(d.name);}}
-if(p.progress>=runRef.laps){p.finished=true;p.finishTime=runRef.elapsed;runRef.finished=true;runRef.onFinish();if(!runRef||!renderer)return;}else if(p.damage>85){p.speed=Math.min(p.speed,30);runRef.message='HEAVY DAMAGE — CONSIDER A PIT STOP';}}
-placeCars();if(updateCallback)updateCallback(runRef);renderer.render(scene,camera);raf=requestAnimationFrame(raceTick);}
+function raceTick(now){
+ if(!runRef)return;
+ let dt=Math.min(.1,(now-last)/1000||.016);last=now;
+ if(!runRef.paused&&!runRef.finished){
+  let p=runRef.player,s=runRef.controls,speed=p.speed||0;
+  let grip=THREE.MathUtils.clamp(.72+(p.tire/100)*.28-(p.damage/100)*.35,.42,1);
+  let max=runRef.track.type==='superspeedway'?95:runRef.track.type==='road'?78:runRef.track.type==='short'?70:86;
+  let steer=(s.right?1:0)-(s.left?1:0);let steerGain=(7.4-speed*.026)*grip;
+  runRef.offset=THREE.MathUtils.clamp(runRef.offset+steer*steerGain*dt,-10.5,10.5);
+  let drafting=runRef.entrants.some(d=>d!==p&&!d.finished&&Math.abs(d.progress-p.progress)<.022&&Math.abs((d.lane||0)-runRef.offset)<5.2);
+  let accel=s.throttle?(30+(p.skill-75)*.12):(-8-speed*.04);if(s.brake)accel-=58;
+  accel-=4+speed*.028+(runRef.track.bank||10)*.018;
+  if(drafting)accel+=7;
+  speed=THREE.MathUtils.clamp(speed+accel*dt,0,max*grip+(drafting?5:0));
+  p.speed=speed;p.lane=runRef.offset;
+  let offTrack=Math.abs(runRef.offset)>6.25;
+  if(offTrack){p.speed*=Math.max(.88,1-dt*.46);p.damage=Math.min(100,p.damage+dt*.28);if(Math.random()<dt*.10)runRef.message='OFF TRACK — EASE OFF AND FIND THE LINE';}
+  let fuelPenalty=p.fuel<=0?0.55:1,wear=1+(offTrack?1.4:0)+(p.damage/100)*.45;
+  p.tire=Math.max(0,p.tire-dt*(.035+(speed/100)*.055)*wear);p.fuel=Math.max(0,p.fuel-dt*(.012+(speed/145)*.012));
+  if(p.fuel<=0)runRef.message='OUT OF FUEL — PIT FOR SERVICE';
+  else if(p.tire<18)runRef.message='TIRES FALLING OFF — PIT WINDOW OPEN';
+  let lapRate=(p.speed/82)*.044*grip*fuelPenalty*(runRef.track.type==='road'?(.82+(p.road||80)*.002):1)*(runRef.track.type==='short'?(.9+(p.short||80)*.0011):1);
+  p.progress+=lapRate*dt;
+
+  for(let d of runRef.entrants){
+   if(d.isPlayer||d.finished)continue;
+   let trackSkill=d[runRef.track.type]||d.skill||78;
+   let pace=.030+(trackSkill-78)*.00032+(d.consistency-75)*.00012+(d.tireManagement-70)*.000045;
+   let wash=Math.sin(now*.00012+d.number*1.71)*.00105;
+   let aiDraft=runRef.entrants.some(q=>q!==d&&!q.finished&&q.progress>d.progress&&q.progress-d.progress<.018&&Math.abs((q.lane||0)-(d.lane||0))<5);
+   if(aiDraft&&runRef.track.type==='superspeedway')pace+=.0012;
+   if(d.tire==null)d.tire=100;d.tire=Math.max(0,d.tire-dt*.018);
+   pace*=.91+d.tire/1000;
+   let targetLane=Math.sin(d.progress*Math.PI*2+(d.number||1)*.63)*4.8;
+   if(aiDraft)targetLane+=(d.number%2?1:-1)*3.4;
+   d.lane=(d.lane||targetLane)+((targetLane)-(d.lane||targetLane))*Math.min(1,dt*(.55+(d.overtaking||70)/100));
+   d.progress+=pace*dt;
+   if(d.progress>=runRef.laps){d.finished=true;d.finishTime=runRef.elapsed+dt;}
+   d.progress+=wash*dt;
+  }
+  runRef.elapsed+=dt;
+
+  for(let d of runRef.entrants){
+   if(d.isPlayer||d.finished)continue;
+   let along=Math.abs(d.progress-p.progress),side=Math.abs((d.lane||0)-p.lane);
+   if(along<.0065&&side<2.15){
+    p.speed=Math.max(0,p.speed-22*dt);d.progress=Math.max(0,d.progress-.0008);
+    p.damage=Math.min(100,p.damage+dt*5.5);d.damage=Math.min(100,(d.damage||0)+dt*3.5);
+    runRef.message='WHEEL CONTACT — PROTECT THE CAR';
+   }
+  }
+  if(p.damage>82&&Math.random()<dt*.08)runRef.message='HEAVY DAMAGE — PIT SERVICE ADVISED';
+  if(p.progress>=runRef.laps){
+   p.finished=true;p.finishTime=runRef.elapsed;runRef.finished=true;
+   if(runRef.onFinish)runRef.onFinish();
+   return;
+  }
+ }
+ placeCars();if(updateCallback)updateCallback(runRef);renderer.render(scene,camera);raf=requestAnimationFrame(raceTick);
+}
 export function startRaceEngine(run,onUpdate){stopRaceEngine();runRef=run;updateCallback=onUpdate;last=performance.now();addTrack();raf=requestAnimationFrame(raceTick);}
 export function stopRaceEngine(){if(raf)cancelAnimationFrame(raf);if(renderer){renderer.dispose();renderer.domElement.remove();}renderer=null;scene=null;runRef=null;}
