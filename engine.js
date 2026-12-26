@@ -48,7 +48,7 @@ function ribbonGeometry(width, y=0, from=0, to=1, offset=0) {
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));g.setIndex(indices);g.computeVertexNormals();return g;
 }
 
-function carMesh(color,isPlayer=false) {
+function carMesh(color,isPlayer=false,driver=null) {
   const g=new THREE.Group(),paint=new THREE.MeshStandardMaterial({color:new THREE.Color(color),metalness:.22,roughness:.34});
   const body=new THREE.Mesh(new THREE.BoxGeometry(2.25,.78,4.55),paint);body.position.y=.76;body.castShadow=true;g.add(body);
   const nose=new THREE.Mesh(new THREE.BoxGeometry(2.15,.25,1.12),paint);nose.position.set(0,1.05,1.28);g.add(nose);
@@ -58,6 +58,10 @@ function carMesh(color,isPlayer=false) {
   const windshield=new THREE.Mesh(new THREE.BoxGeometry(1.58,.48,.08),windowMat);windshield.position.set(0,1.38,.65);windshield.rotation.x=-.42;g.add(windshield);
   const spoiler=new THREE.Mesh(new THREE.BoxGeometry(2.42,.09,.34),new THREE.MeshStandardMaterial({color:0x101212,metalness:.32}));spoiler.position.set(0,1.38,-2.02);g.add(spoiler);
   for(const x of [-1.16,1.16])for(const z of [-1.46,1.46]){const w=new THREE.Mesh(new THREE.CylinderGeometry(.48,.48,.32,18),new THREE.MeshStandardMaterial({color:0x0d1010,roughness:.9}));w.rotation.z=Math.PI/2;w.position.set(x,.53,z);w.castShadow=true;g.add(w)}
+  const number=String(driver?.number||'');
+  const canvas=document.createElement('canvas');canvas.width=256;canvas.height=128;const ctx=canvas.getContext('2d');ctx.fillStyle=isPlayer?'#d9ff55':'#eef3f6';ctx.fillRect(12,8,232,112);ctx.fillStyle='#090d12';ctx.font='900 94px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(number,128,68);
+  const decal=new THREE.Mesh(new THREE.PlaneGeometry(1.62,.81),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));decal.position.set(0,1.08,2.29);decal.rotation.x=-Math.PI/2;g.add(decal);
+  if(isPlayer){const beacon=new THREE.Mesh(new THREE.RingGeometry(.18,.38,20),new THREE.MeshBasicMaterial({color:0xd9ff55,side:THREE.DoubleSide,transparent:true,opacity:.92}));beacon.position.set(0,3.15,0);beacon.rotation.x=-Math.PI/2;g.add(beacon)}
   g.scale.setScalar(isPlayer?1.07:.94);return g;
 }
 
@@ -84,7 +88,7 @@ function addTrack() {
   const pit=new THREE.Mesh(ribbonGeometry(5, .03, trackGeometry?.spec.pitLane?.start ?? 0.0, trackGeometry?.spec.pitLane?.end ?? 0.12, trackGeometry?.spec.pitLane?.offset ?? roadWidth()/2+7),new THREE.MeshStandardMaterial({color:0x252d31,roughness:.9,side:THREE.DoubleSide}));scene.add(pit);
   const standMat=new THREE.MeshStandardMaterial({color:0x56666d,roughness:.85});
   for(let i=0;i<24;i++){const t=i/24,p=pointAt(t,roadWidth()/2+7.5),stand=new THREE.Mesh(new THREE.BoxGeometry(9,3.8,4.8),standMat);stand.position.set(p.x,1.65,p.z);const d=trackPoint(t+.01).sub(trackPoint(t-.01));stand.rotation.y=Math.atan2(d.x,d.z);stand.castShadow=true;scene.add(stand)}
-  worldCars=[];for(const d of runRef.entrants){const car=carMesh(d.color,d.isPlayer);car.userData.driver=d;scene.add(car);worldCars.push(car);if(d.isPlayer)playerMesh=car}
+  worldCars=[];for(const d of runRef.entrants){const car=carMesh(d.color,d.isPlayer,d);car.userData.driver=d;scene.add(car);worldCars.push(car);if(d.isPlayer)playerMesh=car}
   window.addEventListener('resize',resize);
 }
 
@@ -98,7 +102,13 @@ function placeCars(initial=false){
 }
 
 function lapLengthMeters(track){return track.length*1609.344}
-function targetTopSpeed(track){if(track.type==='superspeedway')return 86.4+(track.bank||28)*.12;if(track.type==='intermediate')return 78;if(track.type==='short')return 48+(track.length||.5)*18;if(track.type==='road')return 61+(track.length||3)*2;return 68}
+function targetTopSpeed(track){
+  if(track.type==='superspeedway') return 80.5+(track.bank||28)*.16;
+  if(track.type==='intermediate') return 76+(track.bank||20)*.18;
+  if(track.type==='short') return 49+(track.length||.5)*25;
+  if(track.type==='road') return 48+(track.length||3)*2.8;
+  return 70;
+}
 
 function setupStartingGrid(){
   const lap=lapLengthMeters(runRef.track),entrants=runRef.entrants;
@@ -107,7 +117,8 @@ function setupStartingGrid(){
   if(Array.isArray(qual)&&qual.length){const rank=new Map(qual.map((id,i)=>[id,i]));sorted.sort((a,b)=>(rank.get(a.id)??999)-(rank.get(b.id)??999))}
   else if(playerRank<0&&sorted.length){}
   for(let i=0;i<42&&i<sorted.length;i++){const d=sorted[i],row=Math.floor(i/2),col=i%2===0?-1:1,offset=col*4.15,behind=row*.0125;d.startIndex=i;d.lane=offset;d.progress=-behind;d.distanceM=d.progress*lap;d.speedMps=0;d.started=false}
-  runRef.formationTime=0;runRef.phase='formation';runRef.greenTime=-1;runRef.message='FORMATION LAP';runRef.player.progress=sorted.findIndex(d=>d.isPlayer)>=0?sorted[playerRank>=0?playerRank:0].progress:0;
+  runRef.formationTime=0;runRef.phase='formation';runRef.greenTime=-1;runRef.message='FORMATION LAP';
+  const playerIndex=sorted.findIndex(d=>d.isPlayer);runRef.player.progress=playerIndex>=0?sorted[playerIndex].progress:0;
 }
 
 function raceTick(now){
