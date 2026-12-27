@@ -5,6 +5,8 @@ let renderer, scene, camera, raf, runRef, updateCallback, last = 0;
 let worldCars = [], playerMesh, trackGeometry;
 const LEGACY_ROAD_WIDTH = 34;
 const CAR_HALF_WIDTH = 1.25;
+let chaseMode='close';
+const CHASE_MODES={close:{distance:4.8,height:3.15,side:.12,look:.026},standard:{distance:7.1,height:4.25,side:.25,look:.032},distant:{distance:10.8,height:6.1,side:.42,look:.040}};
 
 function normalizeProgress(v) { return ((v % 1) + 1) % 1; }
 function roadWidth() { return trackGeometry?.spec.width || (runRef?.track?.type === 'road' ? 30 : LEGACY_ROAD_WIDTH); }
@@ -125,11 +127,20 @@ function placeCars(initial=false){
   }
   if(playerMesh){
     const mph=Math.max(0,(p.speedMps||0)*2.236936),offset=p.lane||0,progress=p.progress||0;
-    const back=sampleFrame(progress-.018-(mph/3000),offset),aim=sampleFrame(progress+.032+(mph/1200),offset);
-    const desired=back.position.clone().addScaledVector(back.surfaceNormal,6.8+mph*.018).addScaledVector(back.lateral,-.6);
-    camera.position.lerp(desired,initial?.18:.105);
-    camera.up.copy(back.surfaceNormal).lerp(new THREE.Vector3(0,1,0),.55).normalize();
-    camera.lookAt(aim.position.x,aim.position.y+1.05,aim.position.z);
+    const mode=CHASE_MODES[chaseMode]||CHASE_MODES.close;
+    const motion=(runRef.phase==='intro'||runRef.phase==='grid'||runRef.phase==='formation')?0:1;
+    const backProgress=progress-mode.distance*.0023-Math.min(mph/3000,.012)*motion;
+    const back=sampleFrame(backProgress,offset),aim=sampleFrame(progress+(mode.look*(1+mph/170))*motion,offset);
+    const speedStretch=Math.min(mph*.018,3.2);
+    const desired=back.position.clone()
+      .addScaledVector(back.surfaceNormal,mode.height+speedStretch*.18)
+      .addScaledVector(back.tangent,-mode.distance-speedStretch*.12)
+      .addScaledVector(back.lateral,mode.side);
+    camera.position.lerp(desired,initial?.18:(.055+Math.min(mph/260,.06)));
+    const steering=(p.steerYaw||0)*Math.min(.22,mode.look*5);
+    const aimPosition=aim.position.clone().addScaledVector(aim.surfaceNormal,1.05).addScaledVector(aim.lateral,steering);
+    camera.up.lerp(back.surfaceNormal.clone().lerp(new THREE.Vector3(0,1,0),.45).normalize(),.12).normalize();
+    camera.lookAt(aimPosition);
   }
 }
 
@@ -154,7 +165,7 @@ function setupStartingGrid(){
   if(Array.isArray(qual)&&qual.length){const rank=new Map(qual.map((id,i)=>[id,i]));sorted.sort((a,b)=>(rank.get(a.id)??999)-(rank.get(b.id)??999))}
   else if(playerRank<0&&sorted.length){}
   for(let i=0;i<42&&i<sorted.length;i++){const d=sorted[i],row=Math.floor(i/2),col=i%2===0?-1:1,offset=col*4.15,behind=row*.0125;d.startIndex=i;d.lane=offset;d.progress=-behind;d.distanceM=d.progress*lap;d.speedMps=0;d.started=false}
-  runRef.formationTime=0;runRef.phase='formation';runRef.greenTime=-1;runRef.message='FORMATION LAP';
+  runRef.formationTime=0;runRef.phase=(runRef.phase==='intro'||runRef.phase==='grid')?runRef.phase:'formation';runRef.greenTime=-1;runRef.message=runRef.phase==='intro'?'INTRO':(runRef.phase==='grid'?'STARTING GRID':'FORMATION LAP');
   const playerIndex=sorted.findIndex(d=>d.isPlayer);runRef.player.progress=playerIndex>=0?sorted[playerIndex].progress:0;
 }
 
@@ -165,7 +176,10 @@ function raceTick(now){
     const p=runRef.player,s=runRef.controls,lapLength=lapLengthMeters(runRef.track);
     p.speedMps=p.speedMps||0;p.distanceM=p.distanceM||0;p.tire=p.tire??100;p.fuel=p.fuel??100;p.damage=p.damage||0;
 
-    if(runRef.phase==='formation'){
+    if(runRef.phase==='intro'||runRef.phase==='grid'){
+      // Throttle and steering remain inactive until the grid confirmation launches formation.
+      p.speedMps=0;p.speed=0;
+    }else if(runRef.phase==='formation'){
       runRef.formationTime+=dt;
       const target=runRef.formationTime<7?12:18;
       for(const d of runRef.entrants){d.speedMps=THREE.MathUtils.lerp(d.speedMps||0,target,.035);d.distanceM=(d.distanceM||0)+d.speedMps*dt;d.progress=d.distanceM/lapLength}
@@ -196,4 +210,6 @@ function raceTick(now){
 
 export function startRaceEngine(run,onUpdate){stopRaceEngine();runRef=run;trackGeometry=geometryForTrack(run.track);updateCallback=onUpdate;last=performance.now();const lap=lapLengthMeters(run.track);for(let i=0;i<run.entrants.length;i++){const d=run.entrants[i];d.progress=d.progress||0;d.distanceM=d.progress*lap;d.speedMps=d.speedMps||0;d.tire=d.tire??100;d.fuel=d.fuel??100;d.damage=d.damage||0}setupStartingGrid();addTrack();raf=requestAnimationFrame(raceTick)}
 
+export function setChaseCameraMode(mode){if(CHASE_MODES[mode])chaseMode=mode}
+export function getChaseCameraMode(){return chaseMode}
 export function stopRaceEngine(){if(raf)cancelAnimationFrame(raf);if(renderer){renderer.dispose();renderer.domElement.remove()}renderer=null;scene=null;trackGeometry=null;runRef=null;raf=0}
