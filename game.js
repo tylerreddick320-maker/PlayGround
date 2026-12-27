@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {startRaceEngine,stopRaceEngine} from './engine.js';
+import {startRaceEngine,stopRaceEngine,setChaseCameraMode,getChaseCameraMode} from './engine.js';
 import {previewPoints} from './track-geometry.js';
 
 const TRACKS=[
@@ -139,13 +139,35 @@ function startRace(exhibition=false){
  const entrants=buildEntrants(track);
  const player=entrants.find(d=>d.isPlayer);player.progress=0;player.offset=0;
  const qualifyingOrder=(exhibition?career.qualifyingHistory?.at(-1)?.results?.map(r=>r.id):career.qualified)||[];
- currentRun={track,laps:track.laps,entrants,player,controls:input,elapsed:0,paused:false,finished:false,offset:0,message:'GREEN FLAG — GO GO GO!',incidents:[],exhibition,qualifyingOrder,onFinish(){finishRace();}};
+ currentRun={track,laps:track.laps,entrants,player,controls:input,elapsed:0,paused:false,finished:false,offset:0,message:'STARTING GRID',incidents:[],exhibition,qualifyingOrder,phase:'intro',introTime:0,startingGridConfirmed:false,onFinish(){finishRace();}};
  showScreen('race');$('#hudTrack').textContent=track.short;$('#hudRound').textContent=`RACE ${String(career.raceIndex+(exhibition?0:1)).padStart(2,'0')} / 36`;$('#hudCarId').textContent=`#${player.number} · ${String(player.make||'UNKNOWN').toUpperCase()}`;$('#lapTotal').textContent=`/ ${track.laps}`;$('#pauseOverlay').classList.add('hidden');$('#finishOverlay').classList.add('hidden');
- installControls();startRaceEngine(currentRun,updateRaceHud);
+ installControls();presentationForGrid(currentRun);startRaceEngine(currentRun,updateRaceHud);
 }
 
 function lapLengthForHud(track){
  return (track.length||1)*1609.344;
+}
+
+function presentationForGrid(run){
+ const track=run.track,grid=$('#startingGrid'),rows=$('#gridRows'),intro=$('#trackIntro');
+ if(!grid||!rows||!intro)return;
+ $('#introRound').textContent=String(career.raceIndex+(run.exhibition?0:1)).padStart(2,'0');
+ $('#introLocation').textContent=(track.city||track.location||track.short||'APEX COUNTRY').toUpperCase();
+ $('#introTrackName').textContent=track.name.toUpperCase();
+ $('#introCategory').textContent=`${track.type.toUpperCase()} · ${track.length} MI`;
+ $('#gridTrackName').textContent=track.short;$('#gridTrackCategory').textContent=`${track.type.toUpperCase()} · OFFICIAL QUALIFYING`;
+ let qual=[...run.entrants].sort((a,b)=>(b.qualifying||70)-(a.qualifying||70));
+ const rank=new Map((run.qualifyingOrder||[]).map((id,i)=>[id,i]));
+ if(rank.size)qual.sort((a,b)=>(rank.get(a.id)??999)-(rank.get(b.id)??999));
+ const half=Math.ceil(qual.length/2);
+ const column=(items,offset)=>`<div class="grid-column">${items.map((d,i)=>`<div class="grid-driver ${d.isPlayer?'player':''}"><span class="grid-position">${offset+i+1}</span><span class="grid-number">#${d.number}</span><span class="grid-name">${d.isPlayer?'YOU — ':''}${escapeHTML(d.name)}</span><span class="grid-make">${escapeHTML(d.make||'UNKNOWN')}</span></div>`).join('')}</div>`;
+ rows.innerHTML=column(qual.slice(0,half),0)+column(qual.slice(half),half);
+ intro.classList.remove('hidden');
+ const showGrid=()=>{intro.classList.add('hidden');grid.classList.remove('hidden');run.phase='grid';run.message='STARTING GRID';};
+ $('#skipIntro').onclick=showGrid;
+ run.introTimer=setTimeout(showGrid,6000);
+ $('#confirmGrid').onclick=()=>{grid.classList.add('hidden');run.phase='formation';run.formationTime=0;run.startingGridConfirmed=true;run.message='FORMATION LAP';};
+ $$('[data-camera]').forEach(btn=>{btn.classList.toggle('active',btn.dataset.camera==='close');btn.onclick=()=>{setChaseCameraMode(btn.dataset.camera);$$('[data-camera]').forEach(x=>x.classList.toggle('active',x===btn))};});
 }
 
 function updateRaceHud(run){
