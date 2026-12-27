@@ -43,6 +43,7 @@ const player={id:'player',name:'Rookie Driver',number:27,team:'Independent',make
 const roster=[player,...drivers];
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 let career=null, currentRun=null, engine=null, soundOn=true, input={left:false,right:false,throttle:false,brake:false},lastTime=0, controlsInstalled=false;
+const pointerSources=new Map();
 function freshCareer(config={}){const ds=roster.map(d=>({...d,points:0,wins:0,top5:0,top10:0,starts:0,performanceBonus:0,available:true,injury:null,missed:0,replacement:false}));let p=ds[0];Object.assign(p,{name:config.name||'Rookie Driver',number:config.number||27,make:config.make||'Chevra',color:config.color||'#f04435'});return {version:1,season:2026,raceIndex:0,mode:'championship',drivers:ds,playerId:'player',completed:[],qualified:[],playoffRound:0,champion:null,injuryLog:[],history:[],selectedTrack:null};}
 function save(){if(career) localStorage.setItem('apexCupCareer',JSON.stringify(career));}
 function load(){try{let s=JSON.parse(localStorage.getItem('apexCupCareer'));if(s?.version===1&&Array.isArray(s.drivers)){career=s;career.drivers.forEach(d=>{d.points=Number.isFinite(d.points)?d.points:0;d.wins=d.wins||0;d.top5=d.top5||0;d.top10=d.top10||0;d.starts=d.starts||0;d.performanceBonus=d.performanceBonus||0;d.tireManagement=d.tireManagement||70;d.overtaking=d.overtaking||70;d.qualifying=d.qualifying||70;});career.completed=career.completed||[];career.qualified=career.qualified||[];return true}}catch{}return false;}
