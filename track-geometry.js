@@ -96,21 +96,41 @@ export function geometryForTrack(track) {
     }
     return { corner: active, blend };
   };
-  const pointAt = (progress, offset = 0) => {
+  const pointAt = (progress, offset = 0) => sampleFrame(progress, offset).position;
+  const sampleFrame = (progress, offset = 0) => {
     const t = ((progress % 1) + 1) % 1;
-    const p = curve.getPointAt(t);
-    const tangent = curve.getTangentAt(t).setY(0).normalize();
-    const leftX = -tangent.z, leftZ = tangent.x;
+    const center = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t);
+    tangent.normalize();
+
+    // A full tangent/lateral/surface frame makes every consumer use the same plane.
+    const groundTangent = tangent.clone().setY(0).normalize();
+    const lateral = new THREE.Vector3(-groundTangent.z, 0, groundTangent.x).normalize();
     const { corner, blend } = bankBlendAt(t);
-    if (corner && blend > 0) {
-      const bank = THREE.MathUtils.degToRad(corner.bank) * (corner.direction === 'left' ? 1 : -1);
-      p.y += offset * Math.sin(bank) * blend;
-    }
-    p.x += leftX * offset;
-    p.z += leftZ * offset;
-    return p;
+    const bank = corner ? THREE.MathUtils.degToRad(corner.bank) * (corner.direction === 'left' ? 1 : -1) * blend : 0;
+
+    // Rotate the inward/up lateral vector through the tangent; positive banking
+    // lifts the outside of an oval while preserving the centerline height.
+    const surfaceNormal = lateral.clone().multiplyScalar(-Math.sin(bank)).add(new THREE.Vector3(0, Math.cos(bank), 0)).normalize();
+    const position = center.clone().addScaledVector(lateral, offset);
+    position.y += offset * Math.sin(bank);
+
+    const before = curve.getPointAt((t - .0005 + 1) % 1);
+    const after = curve.getPointAt((t + .0005) % 1);
+    const chord = after.clone().sub(before).setY(0);
+    const curvature = chord.lengthSq() > 1e-8 ? Math.abs(tangent.x * chord.z - tangent.z * chord.x) / Math.max(.001, chord.lengthSq()) : 0;
+
+    return { position, tangent, groundTangent, lateral, surfaceNormal, bank, bankBlend: blend, corner, curvature };
   };
-  return { spec, curve, pointAt, bankAt, length: curve.getLength() };
+
+  // Vehicle-aware width. 42 stock cars need a broad, 3+ lane racing surface.
+  spec.width = Math.max(spec.width || 24, 34);
+  spec.carHalfWidth = 1.25;
+  spec.apronWidth = 4;
+  spec.wallOffset = spec.width / 2 + spec.apronWidth;
+  spec.racingLimit = spec.width / 2 - spec.carHalfWidth;
+  spec.curve = curve;
+  return { spec, curve, pointAt, sampleFrame, bankAt, bankBlendAt, length: curve.getLength() };
 }
 
 export function previewPoints(track) {
