@@ -139,7 +139,9 @@ function startRace(exhibition=false){
  const track=exhibition?(career.selectedTrack||TRACKS[0]):scheduleTrack(career.raceIndex);
  const entrants=buildEntrants(track);
  const player=entrants.find(d=>d.isPlayer);player.progress=0;player.offset=0;
- const qualifyingOrder=(exhibition?career.qualifyingHistory?.at(-1)?.results?.map(r=>r.id):career.qualified)||[];
+ const storedOrder=(exhibition?career.qualifyingHistory?.at(-1)?.results?.map(r=>r.id):career.qualified)||[];
+ const knownIds=new Set(entrants.map(d=>d.id));
+ const qualifyingOrder=[...storedOrder.filter(id=>knownIds.has(id)),...entrants.map(d=>d.id).filter(id=>!storedOrder.includes(id))];
  currentRun={track,laps:track.laps,entrants,player,controls:input,elapsed:0,paused:false,finished:false,offset:0,message:'STARTING GRID',incidents:[],exhibition,qualifyingOrder,phase:'intro',introTime:0,startingGridConfirmed:false,onFinish(){finishRace();}};
  showScreen('race');$('#hudTrack').textContent=track.short;$('#hudRound').textContent=`RACE ${String(career.raceIndex+(exhibition?0:1)).padStart(2,'0')} / 36`;$('#hudCarId').textContent=`#${player.number} · ${String(player.make||'UNKNOWN').toUpperCase()}`;$('#lapTotal').textContent=`/ ${track.laps}`;$('#pauseOverlay').classList.add('hidden');$('#finishOverlay').classList.add('hidden');
  installControls();presentationForGrid(currentRun);startRaceEngine(currentRun,updateRaceHud);
@@ -211,7 +213,11 @@ function installControls(){
  if(controlsInstalled)return;controlsInstalled=true;
  window.addEventListener('keydown',e=>{if(['ArrowLeft','a','A'].includes(e.key))input.left=true;if(['ArrowRight','d','D'].includes(e.key))input.right=true;if(['ArrowUp','w','W'].includes(e.key))input.throttle=true;if(['ArrowDown','s','S',' '].includes(e.key))input.brake=true;if(e.key==='Escape'&&currentRun&&!currentRun.finished){currentRun.paused=!currentRun.paused;$('#pauseOverlay').classList.toggle('hidden',!currentRun.paused)}});
  window.addEventListener('keyup',e=>{if(['ArrowLeft','a','A'].includes(e.key))input.left=false;if(['ArrowRight','d','D'].includes(e.key))input.right=false;if(['ArrowUp','w','W'].includes(e.key))input.throttle=false;if(['ArrowDown','s','S',' '].includes(e.key))input.brake=false;});
- $$('[data-control]').forEach(btn=>{const c=btn.dataset.control;['pointerdown','touchstart'].forEach(ev=>btn.addEventListener(ev,e=>{e.preventDefault();input[c]=true},{passive:false}));['pointerup','pointercancel','pointerleave','touchend'].forEach(ev=>btn.addEventListener(ev,e=>{e.preventEvent?.();input[c]=false}));});
+ $$('[data-control]').forEach(btn=>{const c=btn.dataset.control;
+  btn.addEventListener('pointerdown',e=>{e.preventDefault();pointerSources.set(e.pointerId,c);input[c]=true;if(btn.setPointerCapture)try{btn.setPointerCapture(e.pointerId)}catch{}});
+  const release=e=>{if(!pointerSources.has(e.pointerId))return;pointerSources.delete(e.pointerId);const stillHeld=[...pointerSources.values()].includes(c);input[c]=stillHeld};
+  btn.addEventListener('pointerup',release);btn.addEventListener('pointercancel',release);btn.addEventListener('lostpointercapture',release);
+ });
 }
 
 $('#newCareer')?.addEventListener('click',()=>showScreen('setup'));$$('.back-link').forEach(b=>b.addEventListener('click',()=>showScreen(b.dataset.screen)));
