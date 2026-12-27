@@ -12,55 +12,11 @@ function normalizeProgress(v) { return ((v % 1) + 1) % 1; }
 function roadWidth() { return trackGeometry?.spec.width || (runRef?.track?.type === 'road' ? 30 : LEGACY_ROAD_WIDTH); }
 function racingLimit() { return roadWidth() / 2 - CAR_HALF_WIDTH; }
 
-function legacyTrackPoint(t) {
-  const track = runRef.track, a = t * Math.PI * 2;
-  let rx = 42, rz = 29;
-  if (track.type === 'superspeedway') { rx = 57; rz = 34; }
-  else if (track.type === 'intermediate') { rx = 48; rz = 31; }
-  else if (track.type === 'short') { rx = 30; rz = 23; }
-  if (track.shape === 'tri') { rx *= 1.08; rz *= 1.03; return new THREE.Vector3(rx*Math.cos(a)+8*Math.cos(2*a), 0, rz*Math.sin(a)+3*Math.sin(2*a)); }
-  if (track.shape === 'quad') return new THREE.Vector3(rx*Math.cos(a), 0, rz*Math.sin(a)*(0.82+0.18*Math.cos(4*a)));
-  if (track.shape === 'egg') return new THREE.Vector3(rx*(1+0.12*Math.cos(a))*Math.cos(a), 0, rz*Math.sin(a));
-  if (track.shape === 'road') {
-    const pts=[[-40,-28],[8,-34],[32,-27],[40,-10],[32,-2],[20,0],[27,18],[9,31],[-8,25],[-12,13],[-31,15],[-40,1],[-26,-7],[-30,-20]];
-    const idx=t*pts.length,k=Math.floor(idx),f=idx-k,p0=pts[(k-1+pts.length)%pts.length],p1=pts[k%pts.length],p2=pts[(k+1)%pts.length],p3=pts[(k+2)%pts.length];
-    const cat=(v0,v1,v2,v3)=>.5*((2*v1)+(-v0+v2)*f+(2*v0-5*v1+4*v2-v3)*f*f+(-v0+3*v1-3*v2+v3)*f*f*f);
-    return new THREE.Vector3(cat(p0[0],p1[0],p2[0],p3[0]),0,cat(p0[1],p1[1],p2[1],p3[1])).multiplyScalar(track.type==='short'?1:.94);
-  }
-  if (track.shape === 'street') return new THREE.Vector3(40*Math.cos(a)+7*Math.cos(3*a),0,31*Math.sin(a)+4*Math.sin(2*a));
-  return new THREE.Vector3(rx*Math.cos(a),0,rz*Math.sin(a));
-}
-
-function trackPoint(t) {
-  t = normalizeProgress(t);
-  return trackGeometry ? trackGeometry.curve.getPointAt(t) : legacyTrackPoint(t);
-}
-function sampleFrame(t, offset = 0) {
-  t = normalizeProgress(t);
-  if (trackGeometry) return trackGeometry.sampleFrame(t, offset);
-  const position=trackPoint(t);
-  const before=trackPoint(t-.001),after=trackPoint(t+.001);
-  const tangent=after.sub(before).normalize();
-  const groundTangent=tangent.clone().setY(0).normalize();
-  const lateral=new THREE.Vector3(-groundTangent.z,0,groundTangent.x).normalize();
-  const cornerBank=(runRef.track.type==='superspeedway'||runRef.track.type==='intermediate'||runRef.track.type==='short')?(runRef.track.bank||20):0;
-  const a=t*Math.PI*2;
-  const bankRad=THREE.MathUtils.degToRad(cornerBank)*THREE.MathUtils.smoothstep(Math.abs(Math.sin(a)),.12,.45);
-  const surfaceNormal=lateral.clone().multiplyScalar(-Math.sin(bankRad)).add(new THREE.Vector3(0,Math.cos(bankRad),0)).normalize();
-  const pos=position.clone().addScaledVector(lateral,offset);
-  pos.y+=offset*Math.sin(bankRad);
-  return {position:pos,tangent,groundTangent,lateral,surfaceNormal,bank:bankRad,bankBlend:bankRad?1:0,corner:null,curvature:0};
-}
+function trackPoint(t) { return trackGeometry.getTrackSample(normalizeProgress(t) * trackGeometry.length).position; }
+function sampleFrame(t, offset = 0) { return trackGeometry.sampleFrame(normalizeProgress(t), offset); }
 function pointAt(t, offset = 0) { return sampleFrame(t, offset).position; }
-function ribbonGeometry(width, y=0, from=0, to=1, offset=0) {
-  const verts=[],indices=[],n=700;
-  if (to < from) to += 1;
-  for(let i=0;i<=n;i++){
-    const t=normalizeProgress(from+(to-from)*i/n),l=pointAt(t,offset-width/2),r=pointAt(t,offset+width/2);
-    verts.push(l.x,l.y+y,l.z,r.x,r.y+y,r.z);
-    if(i<n){const k=i*2;indices.push(k,k+1,k+2,k+1,k+3,k+2)}
-  }
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));g.setIndex(indices);g.computeVertexNormals();return g;
+function ribbonGeometry(width, y = 0, from = 0, to = 1, offset = 0) {
+  return trackGeometry.createRibbonGeometry(width, offset, from, to, y);
 }
 
 function carMesh(color,isPlayer=false,driver=null) {
@@ -187,7 +143,7 @@ function raceTick(now){
       if(runRef.formationTime>=12){runRef.phase='green';runRef.greenTime=runRef.elapsed;runRef.message='GREEN FLAG — GO GO GO!'}
     }else{
       const steer=(s.right?1:0)-(s.left?1:0),tireGrip=THREE.MathUtils.clamp(.72+p.tire/250-p.damage/180,.38,1),speedMph=p.speedMps*2.236936;
-      p.steerRate=THREE.MathUtils.lerp(p.steerRate||0,steer,.10*(1-Math.min(.55,speedMph/300)));p.steerYaw=(p.steerYaw||0)+(p.steerRate||0)*dt*(.42+speedMph/130);p.steerYaw*=Math.pow(.42,dt);
+      const steerResponse=1-Math.exp(-7.5*dt*(1-Math.min(.55,speedMph/300)));p.steerRate=THREE.MathUtils.lerp(p.steerRate||0,steer,steerResponse);p.steerYaw=(p.steerYaw||0)+(p.steerRate||0)*dt*(.42+speedMph/130);p.steerYaw*=Math.pow(.42,dt);
       runRef.offset=THREE.MathUtils.clamp(runRef.offset+(p.steerYaw*dt*3.4)+(p.steerRate||0)*speedMph*.008*dt,-racingLimit(),racingLimit());p.lane=runRef.offset;
       const drafting=runRef.entrants.some(d=>d!==p&&!d.finished&&Math.abs(d.progress-p.progress)<.018&&Math.abs((d.lane||0)-runRef.offset)<6);
       const throttle=s.throttle?1:0,mass=1540+p.fuel*.72,engineForce=throttle*(258000/(1+p.speedMps*.95))*(.72+(p.skill-75)*.0018)*(p.damage>70?.72:1),aero=.47*1.225*.68*p.speedMps*p.speedMps,rolling=.012*mass*9.81,brakeForce=s.brake?56000:0,draftingForce=drafting?8500:0;
@@ -195,9 +151,11 @@ function raceTick(now){
       const offTrack=Math.abs(runRef.offset)>racingLimit()-1;if(offTrack){p.speedMps*=Math.max(.82,1-dt*.38);p.damage=Math.min(100,p.damage+dt*.22)}
       p.distanceM+=p.speedMps*dt;p.progress=p.distanceM/lapLength;
       p.tire=Math.max(0,p.tire-dt*(.018+(p.speedMps/300)*.025)*(offTrack?1.8:1)*(1+p.damage/160));p.fuel=Math.max(0,p.fuel-dt*(.009+(p.speedMps/100)*.012));
-      for(const d of runRef.entrants){if(d.isPlayer||d.finished)continue;d.tire=d.tire??100;d.speedMps=d.speedMps||0;d.progress=d.progress||0;const pace=d[runRef.track.type]||d.skill||78,targetMps=targetTopSpeed(runRef.track)*(.88+(pace-78)*.0023)*(.94+d.tire/1500)*(d.name==='Ty Reddick'?1.018:1);d.speedMps=THREE.MathUtils.lerp(d.speedMps,targetMps,.018*(.6+d.consistency/200));
-        const baseLane=Math.sin(d.progress*Math.PI*2+d.number*.63)*5.8,targetLane=Math.abs(d.lane-baseLane)<1&&d.number%3===0?baseLane+(d.number%2?3.1:-3.1):baseLane;
-        d.lane=THREE.MathUtils.clamp(d.lane+(targetLane-d.lane)*dt*(.55+d.overtaking/160),-racingLimit(),racingLimit());
+      for(const d of runRef.entrants){if(d.isPlayer||d.finished)continue;d.tire=d.tire??100;d.speedMps=d.speedMps||0;d.progress=d.progress||0;const pace=d[runRef.track.type]||d.skill||78,targetMps=targetTopSpeed(runRef.track)*(.88+(pace-78)*.0023)*(.94+d.tire/1500)*(d.name==='Ty Reddick'?1.018:1);d.speedMps=THREE.MathUtils.lerp(d.speedMps,targetMps,1-Math.exp(-1.25*dt*(.6+d.consistency/200)));
+        const baseLane=Math.sin(d.progress*Math.PI*2+d.number*.63)*5.8;
+        let targetLane=baseLane;
+        for(const rival of runRef.entrants){if(rival===d||rival.finished)continue;const gap=Math.abs(d.progress-rival.progress);if(gap<.006&&Math.abs((d.lane||0)-(rival.lane||0))<2.4){targetLane=(d.lane||0)+(d.number%2?3.2:-3.2);break}}
+        d.lane=THREE.MathUtils.clamp(d.lane+(targetLane-d.lane)*dt*(.55+(d.overtaking||75)/160),-racingLimit(),racingLimit());
         d.distanceM=(d.distanceM||d.progress*lapLength)+d.speedMps*dt;d.progress=d.distanceM/lapLength;d.tire=Math.max(0,d.tire-dt*.016);if(d.progress>=runRef.laps)d.finished=true;
       }
       for(const d of runRef.entrants){if(d.isPlayer||d.finished)continue;const longitudinal=p.progress-d.progress,lateral=Math.abs(p.lane-(d.lane||0));if(Math.abs(longitudinal)<.006&&lateral<2.2){p.speedMps=Math.max(0,p.speedMps-dt*12);d.speedMps=Math.max(0,d.speedMps-dt*4);p.damage=Math.min(100,p.damage+dt*5);d.damage=Math.min(100,(d.damage||0)+dt*3);runRef.offset=THREE.MathUtils.clamp(runRef.offset+(p.lane<=d.lane?-1:1)*dt*3,-racingLimit(),racingLimit());runRef.message='WHEEL CONTACT — PROTECT THE CAR'}}
